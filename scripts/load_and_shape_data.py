@@ -6,6 +6,7 @@ import math
 import pyodbc
 import pandas as pd
 from decimal import Decimal
+import sqlite3
 
 
 GRIDMET_BASE_URL = "http://thredds.northwestknowledge.net:8080/thredds/dodsC/agg_met_{}_1979_CurrentYear_CONUS.nc"
@@ -66,6 +67,34 @@ def grid_met_load(variables: list, start_year: int, end_year: int, bbox: list) -
     gridmet = gridmet.drop_vars("crs", errors="ignore")
 
     return gridmet
+
+def add_days_since_last_prec(ds : xr.Dataset, threshold=1.0):
+    '''
+    Adds a 'days_since_precip' feature to the dataset: for each day/lat/lon,
+    the number of days since precipitation last exceeded pr_threshold (mm).
+    
+    Args:
+        ds (xr.Dataset): dataset containing 'pr' variable with 'day' dimension
+        threshold (float): minimum precip (mm) to count as a "rain day"
+    
+    Returns:
+        xr.Dataset: original dataset with new 'days_since_precip' variable added
+    '''
+
+    precip_over_thresh = ds['pr'] > threshold
+
+    day_x = xr.DataArray(
+        np.arange(ds.dims['day']),
+        dims='day',
+        coords={'day' : ds['day']}
+    )
+
+    rain_x = day_x.where(precip_over_thresh)
+    last_rain_x = rain_x.ffill(dim='day')
+    days_since = day_x - last_rain_x
+    days_since = days_since.fillna(day_x)
+    ds = ds.assign(add_days_since_last_prec=days_since)
+    return ds
 
 
 def initialize_ee(project='cs6140-ml-wildfire-project'):
@@ -178,6 +207,12 @@ def fireoccurences_load(start_year: int, end_year: int, bbox: list, scale: int) 
     '''
     Pulls fire occurences within the defined time/space range from the 2022 USFS dataset
 
+    Tries to query the source Access database directly via pyodbc (requires the
+    Microsoft Access ODBC driver, available on Windows). If that driver is not
+    available (e.g. on macOS/Linux, where no Microsoft Access driver exists),
+    falls back to querying a local pre-exported parquet copy of the same table
+    (./FPA_Data/fires_full.parquet) instead
+
     Args:
         start_year (int): start year
         end_year (int): end year
@@ -186,27 +221,40 @@ def fireoccurences_load(start_year: int, end_year: int, bbox: list, scale: int) 
         (xr.Dataset): filtered xarray dataset
     '''
     xmin, ymin, xmax, ymax = bbox
-    
-    conn = pyodbc.connect(r'Driver={Microsoft Access Driver (*.mdb, *.accdb)};DBQ=.\\FPA_Data\\FPA_FOD_20221014.accdb;')
-    cursor = conn.cursor()
 
-    sql = f'select STATE,COUNTY,FIPS_CODE,LATITUDE,LONGITUDE from Fires  \
-           where ((LATITUDE>={ymin}) and (LATITUDE<={ymax})) \
-                and ((LONGITUDE>={xmin}) and (LONGITUDE<={xmax})) \
-                and ((FIRE_YEAR>={start_year}) and (FIRE_YEAR<={end_year}));'
+    sql = f'select STATE,COUNTY,FIPS_CODE,LATITUDE,LONGITUDE,FIRE_YEAR,DISCOVERY_DOY from Fires  \
+    where ((LATITUDE>={ymin}) and (LATITUDE<={ymax})) \
+        and ((LONGITUDE>={xmin}) and (LONGITUDE<={xmax})) \
+            and ((FIRE_YEAR>={start_year}) and (FIRE_YEAR<={end_year}));'
 
-    rows = cursor.execute(sql).fetchall()
-    column_list = [column[0] for column in cursor.description]
+    try:
+        import pyodbc
+        conn = pyodbc.connect(r'Driver={Microsoft Access Driver (*.mdb, *.accdb)};DBQ=.\FPA_Data\FPA_FOD_20221014.accdb;')
+        cursor = conn.cursor()
+        rows = cursor.execute(sql).fetchall()
+        column_list = [column[0] for column in cursor.description]
+        conn.close()
 
-    # convert pyodbc to dataframe
-    rowlist = []
-    for row in rows:
-        rowtuple = tuple(row)
-        # convert Decimal to float to match output of other functions
-        ftuple = tuple(float(x) if isinstance(x, Decimal) else x for x in rowtuple)
-        rowlist.append(tuple(ftuple))
-    df = pd.DataFrame(rowlist, columns=column_list)
-    
+        # convert pyodbc rows to dataframe, converting Decimal to float
+        rowlist = []
+        for row in rows:
+            rowtuple = tuple(row)
+            ftuple = tuple(float(x) if isinstance(x, Decimal) else x for x in rowtuple)
+            rowlist.append(ftuple)
+        df = pd.DataFrame(rowlist, columns=column_list)
+
+    except Exception as e:
+        print(f"Access driver unavailable ({e}), falling back to local parquet file")
+        full_df = pd.read_parquet('./FPA_Data/fires_full.parquet')
+        df = full_df[
+            (full_df['LATITUDE'] >= ymin) & (full_df['LATITUDE'] <= ymax) &
+            (full_df['LONGITUDE'] >= xmin) & (full_df['LONGITUDE'] <= xmax) &
+            (full_df['FIRE_YEAR'] >= start_year) & (full_df['FIRE_YEAR'] <= end_year)
+        ][['STATE', 'COUNTY', 'FIPS_CODE', 'LATITUDE', 'LONGITUDE', 'FIRE_YEAR', 'DISCOVERY_DOY']].copy()
+        # match dtype handling of the pyodbc branch
+        for col in df.columns:
+            df[col] = df[col].apply(lambda x: float(x) if isinstance(x, Decimal) else x)
+
     gridmet = xr.Dataset.from_dataframe(df)
 
     return gridmet
