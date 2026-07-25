@@ -3,6 +3,9 @@ import ee
 import numpy as np
 from pyproj import Transformer
 import math
+import pyodbc
+import pandas as pd
+from decimal import Decimal
 
 
 GRIDMET_BASE_URL = "http://thredds.northwestknowledge.net:8080/thredds/dodsC/agg_met_{}_1979_CurrentYear_CONUS.nc"
@@ -171,6 +174,42 @@ def landcover_load(start_year: int, end_year: int, bbox: list, scale: int) -> xr
     ds = ds.assign_coords(time=[np.datetime64(f'{start_year}-01-01')])
     return ds
 
+def fireoccurences_load(start_year: int, end_year: int, bbox: list, scale: int) -> xr.Dataset:
+    '''
+    Pulls fire occurences within the defined time/space range from the 2022 USFS dataset
+
+    Args:
+        start_year (int): start year
+        end_year (int): end year
+        bbox (list): [xmin, ymin, xmax, ymax] in decimal degrees
+    return:
+        (xr.Dataset): filtered xarray dataset
+    '''
+    xmin, ymin, xmax, ymax = bbox
+    
+    conn = pyodbc.connect(r'Driver={Microsoft Access Driver (*.mdb, *.accdb)};DBQ=.\\FPA_Data\\FPA_FOD_20221014.accdb;')
+    cursor = conn.cursor()
+
+    sql = f'select STATE,COUNTY,FIPS_CODE,LATITUDE,LONGITUDE from Fires  \
+           where ((LATITUDE>={ymin}) and (LATITUDE<={ymax})) \
+                and ((LONGITUDE>={xmin}) and (LONGITUDE<={xmax})) \
+                and ((FIRE_YEAR>={start_year}) and (FIRE_YEAR<={end_year}));'
+
+    rows = cursor.execute(sql).fetchall()
+    column_list = [column[0] for column in cursor.description]
+
+    # convert pyodbc to dataframe
+    rowlist = []
+    for row in rows:
+        rowtuple = tuple(row)
+        # convert Decimal to float to match output of other functions
+        ftuple = tuple(float(x) if isinstance(x, Decimal) else x for x in rowtuple)
+        rowlist.append(tuple(ftuple))
+    df = pd.DataFrame(rowlist, columns=column_list)
+    
+    gridmet = xr.Dataset.from_dataframe(df)
+
+    return gridmet
 
 def check_grid_alignment(ds_a, ds_b, name_a='A', name_b='B',
                           x_dim_a='x', y_dim_a='y', crs_a='EPSG:4326',
