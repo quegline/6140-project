@@ -222,7 +222,7 @@ def fireoccurences_load(start_year: int, end_year: int, bbox: list, scale: int) 
     '''
     xmin, ymin, xmax, ymax = bbox
 
-    sql = f'select STATE,COUNTY,FIPS_CODE,LATITUDE,LONGITUDE,FIRE_YEAR,DISCOVERY_DOY,FIRE_SIZE from Fires  \
+    sql = f'select STATE,COUNTY,FIPS_CODE,LATITUDE,LONGITUDE,FIRE_YEAR,DISCOVERY_DOY,FIRE_SIZE,FIRE_SIZE_CLASS from Fires  \
     where ((LATITUDE>={ymin}) and (LATITUDE<={ymax})) \
         and ((LONGITUDE>={xmin}) and (LONGITUDE<={xmax})) \
             and ((FIRE_YEAR>={start_year}) and (FIRE_YEAR<={end_year}));'
