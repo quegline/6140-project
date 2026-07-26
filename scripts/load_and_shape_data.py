@@ -222,7 +222,7 @@ def fireoccurences_load(start_year: int, end_year: int, bbox: list, scale: int) 
     '''
     xmin, ymin, xmax, ymax = bbox
 
-    sql = f'select STATE,COUNTY,FIPS_CODE,LATITUDE,LONGITUDE,FIRE_YEAR,DISCOVERY_DOY from Fires  \
+    sql = f'select STATE,COUNTY,FIPS_CODE,LATITUDE,LONGITUDE,FIRE_YEAR,DISCOVERY_DOY,FIRE_SIZE from Fires  \
     where ((LATITUDE>={ymin}) and (LATITUDE<={ymax})) \
         and ((LONGITUDE>={xmin}) and (LONGITUDE<={xmax})) \
             and ((FIRE_YEAR>={start_year}) and (FIRE_YEAR<={end_year}));'
@@ -250,7 +250,7 @@ def fireoccurences_load(start_year: int, end_year: int, bbox: list, scale: int) 
             (full_df['LATITUDE'] >= ymin) & (full_df['LATITUDE'] <= ymax) &
             (full_df['LONGITUDE'] >= xmin) & (full_df['LONGITUDE'] <= xmax) &
             (full_df['FIRE_YEAR'] >= start_year) & (full_df['FIRE_YEAR'] <= end_year)
-        ][['STATE', 'COUNTY', 'FIPS_CODE', 'LATITUDE', 'LONGITUDE', 'FIRE_YEAR', 'DISCOVERY_DOY']].copy()
+        ][['STATE', 'COUNTY', 'FIPS_CODE', 'LATITUDE', 'LONGITUDE', 'FIRE_YEAR', 'DISCOVERY_DOY','FIRE_SIZE']].copy()
         # match dtype handling of the pyodbc branch
         for col in df.columns:
             df[col] = df[col].apply(lambda x: float(x) if isinstance(x, Decimal) else x)
